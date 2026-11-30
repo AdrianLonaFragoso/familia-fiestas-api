@@ -17,10 +17,39 @@ import {
   sendExchangeMail,
 } from "./exchange-mailer.js";
 
+import {
+  assertDrawAccess,
+  rootRaffleActor,
+  type RaffleActor,
+} from "../lib/raffle-access.js";
+import { manualDrawSchema, type ManualDrawInput } from "../schemas/raffles.js";
+import { chargeRaffleSend } from "./raffle-limits.js";
+import {
+  findRaffleOperation,
+  createRaffleOperation,
+} from "./raffle-mail-operations.js";
+type Participant = {
+  id: string;
+  name: string;
+  email: string;
+  gifts: string;
+  issues: string[];
+};
+type RaffleSource = {
+  event: {
+    id: string | null;
+    name: string;
+    eventDate: Date | null;
+    exchangeRules: string | null;
+  };
+  participants: Participant[];
+  issues: string[];
+  hash: string;
+};
 type Database = Prisma.TransactionClient;
 const transactionOptions = { maxWait: 5000, timeout: 15000 };
 const include = { assignments: { orderBy: { position: "asc" as const } } };
-async function source(db: Database, eventId: string) {
+async function source(db: Database, eventId: string): Promise<RaffleSource> {
   const event = await db.event.findUnique({ where: { id: eventId } });
   if (!event) throw notFound("Evento no encontrado.");
   const rows = await db.eventGuest.findMany({
@@ -78,7 +107,7 @@ async function lockEvent(db: Database, eventId: string) {
   await db.$queryRaw`SELECT id FROM events WHERE id=${eventId}::uuid FOR UPDATE`;
   await db.$queryRaw`SELECT g.id FROM guests g JOIN event_guests e ON e.guest_id=g.id WHERE e.event_id=${eventId}::uuid AND e.participates_in_exchange=true ORDER BY g.id FOR SHARE OF g`;
 }
-function ensureReady(data: Awaited<ReturnType<typeof source>>) {
+function ensureReady(data: RaffleSource) {
   if (data.issues.length)
     throw unprocessable("Corrige los datos antes de sortear o enviar.", {
       issues: data.issues,
@@ -97,9 +126,14 @@ export function randomRecipients(ids: string[]) {
   }
   throw conflict("No se pudo completar el sorteo. Intenta de nuevo.");
 }
-async function findDraw(db: Database, id: string) {
+async function findDraw(
+  db: Database,
+  id: string,
+  actor: RaffleActor = rootRaffleActor,
+) {
   const draw = await db.exchangeDraw.findUnique({ where: { id }, include });
   if (!draw) throw notFound("Sorteo no encontrado.");
+  assertDrawAccess(draw, actor);
   return draw;
 }
 export async function exchangeOverview(eventId: string) {
@@ -131,7 +165,9 @@ export async function generateExchange(
   eventId: string,
   expectedRevision: number,
   sortedBy: string,
+  actor: RaffleActor = rootRaffleActor,
 ) {
+  if (actor.kind !== "superuser") throw notFound("Evento no encontrado.");
   const id = await getPrisma().$transaction(async (tx) => {
     await lockEvent(tx, eventId);
     const data = await source(tx, eventId);
@@ -169,6 +205,8 @@ export async function generateExchange(
           drawId: draw.id,
           giverId: giver.id,
           recipientId: recipient.id,
+          giverRef: giver.id,
+          recipientRef: recipient.id,
           giverName: giver.name,
           giverEmail: giver.email,
           recipientName: recipient.name,
@@ -179,46 +217,65 @@ export async function generateExchange(
     });
     return draw.id;
   }, transactionOptions);
-  return getExchange(id);
+  return getExchange(id, actor);
 }
-export async function getExchange(id: string) {
+export async function getExchange(
+  id: string,
+  actor: RaffleActor = rootRaffleActor,
+) {
   const db = getPrisma();
-  const draw = await findDraw(db, id);
+  const draw = await findDraw(db, id, actor);
   const stale = draw.lockedAt
     ? false
-    : (await source(db, draw.eventId)).hash !== draw.snapshotHash;
+    : (await drawSource(db, draw)).hash !== draw.snapshotHash;
   return view(draw, stale);
 }
-export async function startExchange(id: string, revision: number) {
+export async function startExchange(
+  id: string,
+  revision: number,
+  actor: RaffleActor = rootRaffleActor,
+) {
   if (!exchangeMailConfigured())
     throw unprocessable(
       "Falta configurar el correo del backend antes de enviar.",
     );
   await getPrisma().$transaction(async (tx) => {
-    const initial = await findDraw(tx, id);
-    await lockEvent(tx, initial.eventId);
-    const draw = await findDraw(tx, id);
+    const initial = await findDraw(tx, id, actor);
+    if (initial.eventId) await lockEvent(tx, initial.eventId);
+    else
+      await tx.$queryRawUnsafe(
+        "SELECT id FROM exchange_draws WHERE id=$1::uuid FOR UPDATE",
+        id,
+      );
+    const draw = await findDraw(tx, id, actor);
     if (draw.revision !== revision)
       throw conflict("El sorteo cambió. Revisa la versión actual.");
     if (draw.lockedAt) return;
-    const data = await source(tx, draw.eventId);
+    const data = await drawSource(tx, draw);
     ensureReady(data);
     if (data.hash !== draw.snapshotHash)
       throw conflict(
         "Los datos o participantes cambiaron. Vuelve a sortear y revisar antes de enviar.",
       );
+    await chargeRaffleSend(tx, actor);
     await tx.exchangeDraw.update({
       where: { id },
-      data: { lockedAt: new Date() },
+      data: {
+        lockedAt: new Date(),
+        ...(actor.kind === "organizer" ? { quotaChargedAt: new Date() } : {}),
+      },
     });
   }, transactionOptions);
-  return getExchange(id);
+  return getExchange(id, actor);
 }
 /** Una orden del superusuario reclama un único correo. Ninguna tarea de envío queda fuera de la petición. */
-export async function sendNextExchange(id: string) {
+export async function sendNextExchange(
+  id: string,
+  actor: RaffleActor = rootRaffleActor,
+) {
   const claimed = await getPrisma().$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM exchange_draws WHERE id=${id}::uuid FOR UPDATE`;
-    const draw = await findDraw(tx, id);
+    const draw = await findDraw(tx, id, actor);
     if (!draw.lockedAt)
       throw conflict("Revisa y confirma el sorteo antes de enviar.");
     const active = draw.assignments.find((a) => a.status === "sending");
@@ -276,23 +333,54 @@ export async function sendNextExchange(id: string) {
       });
     }
   }
-  return getExchange(id);
+  return getExchange(id, actor);
 }
 export async function retryExchangeMail(
   id: string,
   assignmentId: string,
   action: "retry" | "mark-sent",
+  actor: RaffleActor = rootRaffleActor,
+  requestId?: string,
 ) {
   await getPrisma().$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM exchange_draws WHERE id=${id}::uuid FOR UPDATE`;
-    const draw = await findDraw(tx, id);
+    const draw = await findDraw(tx, id, actor);
     if (!draw.lockedAt) throw conflict("El sorteo aún es un borrador.");
     const assignment = draw.assignments.find((a) => a.id === assignmentId);
     if (!assignment) throw notFound("Correo no encontrado.");
+    const operationPayload = {
+      draw_id: id,
+      assignment_id: assignmentId,
+      action,
+    };
+    if (actor.kind === "organizer") {
+      if (!requestId)
+        throw unprocessable("Falta el identificador de la orden.");
+      const existing = await findRaffleOperation(
+        tx,
+        actor,
+        requestId,
+        "retry",
+        operationPayload,
+      );
+      if (existing) return;
+    }
     if (!["failed", "uncertain"].includes(assignment.status))
       throw conflict("Este correo no admite esa acción.");
+    if (actor.kind !== "superuser" && assignment.status === "uncertain")
+      throw unprocessable(
+        "El administrador de Eventos LOVE debe verificar este envío antes de repetirlo.",
+      );
     if (action === "mark-sent" && assignment.status !== "uncertain")
       throw conflict("Solo se pueden confirmar manualmente envíos inciertos.");
+    if (actor.kind === "organizer")
+      await createRaffleOperation(
+        tx,
+        actor,
+        requestId!,
+        "retry",
+        operationPayload,
+      );
     await tx.exchangeAssignment.update({
       where: { id: assignmentId },
       data:
@@ -301,20 +389,180 @@ export async function retryExchangeMail(
           : { status: "pending", lastError: null },
     });
   }, transactionOptions);
-  return getExchange(id);
+  return getExchange(id, actor);
 }
 export async function ownExchangeResults(guestId: string) {
   const rows = await getPrisma().exchangeAssignment.findMany({
-    where: { giverId: guestId, draw: { lockedAt: { not: null } } },
+    where: {
+      giverId: guestId,
+      draw: { lockedAt: { not: null }, eventId: { not: null } },
+    },
     include: { draw: true },
     orderBy: { position: "asc" },
   });
   return rows.map((row) => ({
-    event_id: row.draw.eventId,
+    event_id: row.draw.eventId!,
     event_name: row.draw.eventName,
     recipient_name: row.recipientName,
     gift_suggestions: row.giftSuggestions,
     gift_html: giftLinksHtml(row.giftSuggestions),
     published_at: row.draw.lockedAt!.toISOString(),
+  }));
+}
+
+function manualSource(draw: {
+  eventName: string;
+  eventDate: Date | null;
+  exchangeRules: string | null;
+  manualParticipants: Prisma.JsonValue | null;
+}): RaffleSource {
+  const input = manualDrawSchema.parse({
+    name: draw.eventName,
+    event_date: draw.eventDate ? dateOnly(draw.eventDate) : null,
+    rules: draw.exchangeRules,
+    participants: draw.manualParticipants,
+  });
+  const participants = input.participants.map((p) => ({
+    id: p.id!,
+    name: p.full_name,
+    email: p.email,
+    gifts: p.gift_suggestions,
+    issues: [],
+  }));
+  const hash = createHash("sha256")
+    .update(
+      JSON.stringify({
+        name: input.name,
+        date: input.event_date,
+        rules: input.rules,
+        participants,
+      }),
+    )
+    .digest("hex");
+  return {
+    event: {
+      id: null,
+      name: input.name,
+      eventDate: draw.eventDate,
+      exchangeRules: input.rules,
+    },
+    participants,
+    issues: [],
+    hash,
+  };
+}
+async function drawSource(
+  db: Database,
+  draw: Awaited<ReturnType<typeof findDraw>>,
+) {
+  return draw.eventId ? source(db, draw.eventId) : manualSource(draw);
+}
+export async function generateManualDraw(
+  input: ManualDrawInput,
+  actor: RaffleActor,
+  id?: string,
+  revision = 0,
+) {
+  const result = await getPrisma().$transaction(async (tx) => {
+    if (id) {
+      await tx.$queryRawUnsafe(
+        "SELECT id FROM exchange_draws WHERE id=$1::uuid FOR UPDATE",
+        id,
+      );
+      const current = await findDraw(tx, id, actor);
+      if (current.eventId)
+        throw unprocessable("Este sorteo utiliza un evento.");
+      if (current.lockedAt)
+        throw conflict(
+          "El sorteo ya se publicó y no puede editarse ni repetirse.",
+        );
+      if (current.revision !== revision)
+        throw conflict(
+          "Otra pestaña cambió el sorteo. Recarga para continuar.",
+        );
+    }
+    const participants = input.participants.map((p) => ({
+      ...p,
+      id: p.id ?? randomUUID(),
+    }));
+    const values = {
+      eventName: input.name,
+      eventDate: input.event_date
+        ? new Date(input.event_date + "T12:00:00Z")
+        : null,
+      exchangeRules: input.rules,
+      manualParticipants: participants,
+      sortedBy: actor.name,
+    };
+    const data = manualSource(values);
+    const info = { ...values, snapshotHash: data.hash };
+    const draw = id
+      ? await tx.exchangeDraw.update({
+          where: { id },
+          data: { ...info, revision: { increment: 1 } },
+        })
+      : await tx.exchangeDraw.create({
+          data: {
+            ...info,
+            organizerId: actor.kind === "organizer" ? actor.id : null,
+          },
+        });
+    await tx.exchangeAssignment.deleteMany({ where: { drawId: draw.id } });
+    const recipients = randomRecipients(data.participants.map((p) => p.id));
+    await tx.exchangeAssignment.createMany({
+      data: data.participants.map((giver, i) => {
+        const recipient = data.participants.find(
+          (p) => p.id === recipients[i],
+        )!;
+        return {
+          id: randomUUID(),
+          drawId: draw.id,
+          giverRef: giver.id,
+          recipientRef: recipient.id,
+          giverName: giver.name,
+          giverEmail: giver.email,
+          recipientName: recipient.name,
+          giftSuggestions: recipient.gifts,
+          position: i,
+        };
+      }),
+    });
+    return draw.id;
+  }, transactionOptions);
+  return getExchange(result, actor);
+}
+export async function rerollExchange(
+  id: string,
+  revision: number,
+  actor: RaffleActor,
+) {
+  const draw = await findDraw(getPrisma(), id, actor);
+  if (draw.eventId)
+    return generateExchange(draw.eventId, revision, actor.name, actor);
+  const input = manualDrawSchema.parse({
+    name: draw.eventName,
+    event_date: draw.eventDate ? dateOnly(draw.eventDate) : null,
+    rules: draw.exchangeRules,
+    participants: draw.manualParticipants,
+  });
+  return generateManualDraw(input, actor, id, revision);
+}
+export async function listManualDraws(actor: RaffleActor) {
+  const rows = await getPrisma().exchangeDraw.findMany({
+    where: {
+      eventId: null,
+      organizerId: actor.kind === "organizer" ? actor.id : null,
+    },
+    include: { _count: { select: { assignments: true } } },
+    orderBy: { updatedAt: "desc" },
+    take: 50,
+  });
+  return rows.map((d) => ({
+    id: d.id,
+    name: d.eventName,
+    revision: d.revision,
+    locked_at: d.lockedAt?.toISOString() ?? null,
+    updated_at: d.updatedAt.toISOString(),
+    participants: d._count.assignments,
   }));
 }

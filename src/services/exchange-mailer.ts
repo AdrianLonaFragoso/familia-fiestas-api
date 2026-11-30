@@ -52,8 +52,8 @@ export async function sendExchangeMail(mail: Mail) {
 export function mailFailure(error: unknown) {
   const e = error as { code?: string; responseCode?: number; command?: string };
   const definite =
-    !!e.responseCode ||
-    ["EAUTH", "EDNS", "ENOTFOUND", "ECONNREFUSED"].includes(e.code ?? "");
+    !!e?.responseCode ||
+    ["EAUTH", "EDNS", "ENOTFOUND", "ECONNREFUSED"].includes(e?.code ?? "");
   return {
     status: definite ? "failed" : "uncertain",
     message: definite

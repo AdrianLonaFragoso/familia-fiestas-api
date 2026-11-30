@@ -292,17 +292,21 @@ model AccountEvent {
 
 model ExchangeDraw {
   id String @id @default(uuid()) @db.Uuid
-  eventId String @unique @map("event_id") @db.Uuid
+  eventId String? @unique @map("event_id") @db.Uuid
   revision Int @default(1)
   snapshotHash String @map("snapshot_hash") @db.VarChar(64)
   eventName String @map("event_name")
-  eventDate DateTime @map("event_date") @db.Date
+  eventDate DateTime? @map("event_date") @db.Date
   exchangeRules String? @map("exchange_rules")
   sortedBy String @map("sorted_by") @db.VarChar(120)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   lockedAt DateTime? @map("locked_at") @db.Timestamptz(6)
-  event Event @relation(fields:[eventId], references:[id], onDelete:Cascade)
+  event Event? @relation(fields:[eventId], references:[id], onDelete:Cascade)
+  organizerId String? @map("organizer_id") @db.Uuid
+  organizer RaffleOrganizer? @relation(fields:[organizerId], references:[id], onDelete:Restrict)
+  manualParticipants Json? @map("manual_participants")
+  quotaChargedAt DateTime? @map("quota_charged_at") @db.Timestamptz(6)
   assignments ExchangeAssignment[]
   @@map("exchange_draws")
 }
@@ -312,6 +316,8 @@ model ExchangeAssignment {
   drawId String @map("draw_id") @db.Uuid
   giverId String? @map("giver_id") @db.Uuid
   recipientId String? @map("recipient_id") @db.Uuid
+  giverRef String? @map("giver_ref") @db.Uuid
+  recipientRef String? @map("recipient_ref") @db.Uuid
   giverName String @map("giver_name") @db.VarChar(120)
   giverEmail String @map("giver_email") @db.VarChar(160)
   recipientName String @map("recipient_name") @db.VarChar(120)
@@ -326,8 +332,58 @@ model ExchangeAssignment {
   draw ExchangeDraw @relation(fields:[drawId], references:[id], onDelete:Cascade)
   giver Guest? @relation("ExchangeGiver", fields:[giverId], references:[id], onDelete:SetNull)
   recipient Guest? @relation("ExchangeRecipient", fields:[recipientId], references:[id], onDelete:SetNull)
+  @@unique([drawId,giverRef])
+  @@unique([drawId,recipientRef])
   @@unique([drawId,giverId])
   @@unique([drawId,recipientId])
   @@index([giverId])
   @@map("exchange_assignments")
+}
+
+model RaffleOrganizer {
+ id String @id @default(uuid()) @db.Uuid
+ name String @db.VarChar(120)
+ email String @unique @db.VarChar(160)
+ createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+ draws ExchangeDraw[]
+ credentials RaffleCredential[]
+ mailOperations RaffleMailOperation[]
+ @@map("raffle_organizers")
+}
+model RaffleCredential {
+ id String @id @default(uuid()) @db.Uuid
+ organizerId String? @map("organizer_id") @db.Uuid
+ organizer RaffleOrganizer? @relation(fields:[organizerId], references:[id], onDelete:Cascade)
+ email String @db.VarChar(160)
+ name String? @db.VarChar(120)
+ kind String @db.VarChar(20)
+ tokenHash String @unique @map("token_hash") @db.VarChar(64)
+ attempts Int @default(0)
+ expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+ usedAt DateTime? @map("used_at") @db.Timestamptz(6)
+ createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+ @@index([email,kind])
+ @@index([expiresAt])
+ @@map("raffle_credentials")
+}
+model RaffleRateBucket {
+ id String @id @db.VarChar(160)
+ count Int @default(0)
+ expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+ @@index([expiresAt])
+ @@map("raffle_rate_buckets")
+}
+model RaffleMailOperation {
+ id String @id @default(uuid()) @db.Uuid
+ requestId String @unique @map("request_id") @db.Uuid
+ organizerId String? @map("organizer_id") @db.Uuid
+ organizer RaffleOrganizer? @relation(fields:[organizerId], references:[id], onDelete:Restrict)
+ kind String @db.VarChar(20)
+ payloadHash String @map("payload_hash") @db.VarChar(64)
+ payload Json
+ status String @default("sending") @db.VarChar(20)
+ lastError String? @map("last_error") @db.VarChar(500)
+ createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+ completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
+ @@map("raffle_mail_operations")
 }

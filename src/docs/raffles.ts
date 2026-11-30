@@ -1,0 +1,303 @@
+const security = [{ AdminKey: [] }, { RaffleOrganizer: [] }];
+const id = {
+  name: "id",
+  in: "path",
+  required: true,
+  schema: { type: "string", format: "uuid" },
+};
+const eventId = { ...id, name: "eventId" };
+const revision = {
+  type: "object",
+  additionalProperties: false,
+  required: ["revision"],
+  properties: { revision: { type: "integer", minimum: 0 } },
+};
+const participant = {
+  type: "object",
+  additionalProperties: false,
+  required: ["full_name", "email"],
+  properties: {
+    id: { type: "string", format: "uuid" },
+    full_name: { type: "string", maxLength: 120 },
+    email: { type: "string", format: "email", maxLength: 160 },
+    gift_suggestions: { type: "string", maxLength: 500 },
+  },
+};
+const manual = {
+  type: "object",
+  additionalProperties: false,
+  required: ["name", "participants"],
+  properties: {
+    name: { type: "string", maxLength: 120 },
+    event_date: { type: "string", format: "date", nullable: true },
+    rules: { type: "string", nullable: true, maxLength: 4000 },
+    participants: {
+      type: "array",
+      minItems: 2,
+      maxItems: 50,
+      items: participant,
+    },
+  },
+};
+const test = {
+  type: "object",
+  additionalProperties: false,
+  required: ["request_id", "full_name", "email", "recipient_name"],
+  properties: {
+    request_id: { type: "string", format: "uuid" },
+    full_name: { type: "string", maxLength: 120 },
+    email: { type: "string", format: "email" },
+    recipient_name: { type: "string", maxLength: 120 },
+    gift_suggestions: { type: "string", maxLength: 500 },
+    name: { type: "string", default: "Mi intercambio" },
+    event_date: { type: "string", format: "date", nullable: true },
+    rules: { type: "string", nullable: true, maxLength: 4000 },
+  },
+};
+const body = (schema: Record<string, unknown>) => ({
+  required: true,
+  content: { "application/json": { schema } },
+});
+function operation(
+  summary: string,
+  description: string,
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    tags: ["Sorteos públicos"],
+    summary,
+    description,
+    security,
+    responses: {
+      "200": { description: "Respuesta JSON privada, Cache-Control: no-store" },
+      "401": { description: "Verifica tu correo o ingresa como superusuario" },
+      "403": { description: "Solo superusuario" },
+      "404": { description: "Sorteo no disponible para este organizador" },
+      "409": {
+        description:
+          "Revisión/carga/idempotencia incompatible o sorteo bloqueado",
+      },
+      "422": { description: "Datos inválidos" },
+      "429": { description: "Límite diario o de solicitudes de acceso" },
+    },
+    ...extra,
+  };
+}
+export const rafflePaths = {
+  "/raffles/config": {
+    get: operation(
+      "Configuración y cuota de esta conexión",
+      "Sin autenticación. Máximo 50 participantes manuales. Público: daily_limit=3, remaining y reset_label; superusuario: límites null. Cambio de día a medianoche America/Mexico_City. Una publicación completa o una prueba cuenta como una operación; repetir la petición o continuar el lote no añade consumo. Sin IP en respuesta.",
+      { security: [] },
+    ),
+  },
+  "/raffles/access/request": {
+    post: operation(
+      "Solicitar código para organizar sorteos",
+      "Nombre/correo normalizados; envía código de seis cifras, válido 10 minutos y máximo cinco intentos. Guarda únicamente hash. Límite separado de las tres operaciones: seis solicitudes de código/recuperación por IP y por correo al día, una por minuto/IP. No crea cuentas de invitados ni envía resultados.",
+      {
+        security: [],
+        requestBody: body({
+          type: "object",
+          additionalProperties: false,
+          required: ["name", "email"],
+          properties: {
+            name: { type: "string", maxLength: 120 },
+            email: { type: "string", format: "email" },
+          },
+        }),
+        responses: {
+          "201": { description: "challenge_id y expires_at" },
+          "422": { description: "Datos/correo no disponibles" },
+          "429": { description: "Demasiadas solicitudes" },
+        },
+      },
+    ),
+  },
+  "/raffles/access/verify": {
+    post: operation(
+      "Verificar código y abrir sesión privada",
+      "Devuelve token de 64 hex, expires_at y organizer {name,email}; token guardado como SHA-256 y válido 30 días. Código de un solo uso; intentos fallidos se guardan aunque se rechace la petición.",
+      {
+        security: [],
+        requestBody: body({
+          type: "object",
+          additionalProperties: false,
+          required: ["challenge_id", "code"],
+          properties: {
+            challenge_id: { type: "string", format: "uuid" },
+            code: { type: "string", pattern: "^[0-9]{6}$" },
+          },
+        }),
+      },
+    ),
+  },
+  "/raffles/access/recover": {
+    post: operation(
+      "Recuperar acceso por correo",
+      "Respuesta genérica sin revelar si existe el organizador. Si existe, envía enlace privado de una hora y un uso; token en fragmento del frontend, nunca en URL de API ni en correos a participantes. Comparte los límites propios de solicitudes de acceso.",
+      {
+        security: [],
+        requestBody: body({
+          type: "object",
+          additionalProperties: false,
+          required: ["email"],
+          properties: { email: { type: "string", format: "email" } },
+        }),
+      },
+    ),
+  },
+  "/raffles/access/redeem": {
+    post: operation(
+      "Consumir enlace privado de recuperación",
+      "Cuerpo {token:64 hex}. Devuelve nueva sesión de 30 días; un enlace consumido o vencido se rechaza. El frontend elimina el fragmento al abrirlo.",
+      {
+        security: [],
+        requestBody: body({
+          type: "object",
+          additionalProperties: false,
+          required: ["token"],
+          properties: { token: { type: "string", pattern: "^[a-f0-9]{64}$" } },
+        }),
+      },
+    ),
+  },
+  "/raffles/session": {
+    get: operation(
+      "Consultar mi acceso a Sorteos",
+      "Devuelve role organizer/superuser, name y email solo del organizador. Authorization Bearer no concede permisos de administración, eventos o perfiles de invitados.",
+    ),
+  },
+  "/raffles/import": {
+    post: operation(
+      "Validar nombres/correos pegados",
+      "CSV con comillas escapadas o columnas separadas por tabuladores/punto y coma; encabezado Nombre,correo,regalos opcional, 50 filas máximo. Devuelve participants e issues {line,message}. Si hay errores no devuelve una lista parcial ni guarda datos. Regalos opcionales.",
+      {
+        security: [],
+        requestBody: body({
+          type: "object",
+          additionalProperties: false,
+          required: ["text"],
+          properties: { text: { type: "string", maxLength: 100000 } },
+        }),
+      },
+    ),
+  },
+  "/raffles/events/{eventId}": {
+    get: operation(
+      "Participantes y elegibilidad de un evento",
+      "Solo superusuario; conserva las reglas del intercambio por evento, no expone directorio al público.",
+      { security: [{ AdminKey: [] }], parameters: [eventId] },
+    ),
+  },
+  "/raffles/events/{eventId}/draw": {
+    post: operation(
+      "Sortear un evento seleccionado",
+      "Solo superusuario. Contrato de revisiones del sorteo existente. No consume la cuota pública ni envía al generar.",
+      {
+        security: [{ AdminKey: [] }],
+        parameters: [eventId],
+        requestBody: body(revision),
+        responses: {
+          "201": { description: "Borrador del evento" },
+          "409": { description: "Revisión/bloqueo incompatible" },
+          "422": { description: "Elegibilidad pendiente" },
+        },
+      },
+    ),
+  },
+  "/raffles/draws": {
+    get: operation(
+      "Mis sorteos manuales",
+      "Organizador: solo los propios. Superusuario: manuales creados bajo su acceso. Máximo 50 recientes; id,name,revision,locked_at,updated_at,participants. Sin directorio público ni invitados de eventos.",
+    ),
+    post: operation(
+      "Crear y sortear un intercambio sin evento",
+      "Requiere correo verificado o superusuario. 2–50 nombres y correos válidos únicos; regalos opcionales. Guarda participantes independientes, sin crear Guest/EventGuest ni perfiles. Devuelve mode=manual, event_id=null, manual_participants y revisión; no consume envíos hasta publicar.",
+      {
+        requestBody: body(manual),
+        responses: {
+          "201": { description: "Borrador manual con vista previa" },
+          "401": { description: "Verifica el correo" },
+          "422": { description: "Lista inválida" },
+        },
+      },
+    ),
+  },
+  "/raffles/draws/{id}": {
+    get: operation(
+      "Revisión privada de un sorteo",
+      "Solo propietario de un manual o superusuario; organizadores no acceden a eventos ni a sorteos ajenos (404). Vista con conteos, preview escapado, estado y manual_participants. Los manuales no incluyen enlaces a perfil ni claves del organizador en el correo.",
+      { parameters: [id] },
+    ),
+    patch: operation(
+      "Editar lista y reemplazar borrador",
+      "Solo manual propio aún sin publicar. Cuerpo {revision,data}; guarda y vuelve a sortear, incrementa revisión. No envía correos ni consume cuota.",
+      {
+        parameters: [id],
+        requestBody: body({
+          type: "object",
+          additionalProperties: false,
+          required: ["revision", "data"],
+          properties: {
+            revision: { type: "integer", minimum: 1 },
+            data: manual,
+          },
+        }),
+      },
+    ),
+  },
+  "/raffles/draws/{id}/reroll": {
+    post: operation(
+      "Repetir sorteo sin cambiar la lista",
+      "Solo antes de publicar, revisión obligatoria. Nadie se asigna a sí mismo, todos dan y reciben una vez.",
+      { parameters: [id], requestBody: body(revision) },
+    ),
+  },
+  "/raffles/draws/{id}/start": {
+    post: operation(
+      "Confirmar revisión, reservar una operación y bloquear",
+      "Primera publicación pública consume una de tres operaciones por IP/día de forma atómica, en PostgreSQL; no depende de memoria ni cookies. Publicar es idempotente y continuar el lote no vuelve a consumir. Superusuario exento. Revalida datos y revisión. Congela antes del primer SMTP; no envía este endpoint por sí solo.",
+      { parameters: [id], requestBody: body(revision) },
+    ),
+  },
+  "/raffles/draws/{id}/send-next": {
+    post: operation(
+      "Enviar siguiente pendiente del lote confirmado",
+      "Propietario manual o superusuario. Una petición por correo y avance persistido, sin tareas automáticas. No repite sent ni uncertain; continuación sin cuota adicional. Los resultados por evento se publican en su perfil; los manuales se reciben por correo.",
+      { parameters: [id] },
+    ),
+  },
+  "/raffles/draws/{id}/mail/{assignmentId}": {
+    post: operation(
+      "Resolver/reintentar con la misma asignación",
+      "Superusuario puede resolver failed/uncertain y marcar sent tras comprobar Gmail. Organizador solo reintenta failed: consume otra operación con request_id obligatorio e idempotente; uncertain requiere administrador. Nunca vuelve a sortear tras publicar.",
+      {
+        parameters: [id, { ...id, name: "assignmentId" }],
+        requestBody: body({
+          type: "object",
+          additionalProperties: false,
+          required: ["action"],
+          properties: {
+            action: { type: "string", enum: ["retry", "mark-sent"] },
+            request_id: { type: "string", format: "uuid" },
+          },
+        }),
+      },
+    ),
+  },
+  "/raffles/mail-tests/preview": {
+    post: operation(
+      "Simular plantilla de correo sin enviar",
+      "Disponible al público. Datos propios: nombre/correo del receptor, persona asignada simulada y regalos; mismo HTML, logo y enlaces. Marca PRUEBA en asunto y cuerpo; sin perfiles ni asignaciones reales.",
+      { security: [], requestBody: body(test) },
+    ),
+  },
+  "/raffles/mail-tests": {
+    post: operation(
+      "Enviar una prueba manual",
+      "Organizador verificado o superusuario. Consume una operación pública por intento nuevo; misma request_id/carga devuelve el resultado anterior sin duplicar envío ni consumo. Estado sending/sent/failed/uncertain, last_error sanitizado y preview. Sin sorteo ni cambios en invitados; sent significa aceptado por Gmail.",
+      { requestBody: body(test) },
+    ),
+  },
+};

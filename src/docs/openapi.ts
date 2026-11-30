@@ -1,3 +1,4 @@
+import { rafflePaths } from "./raffles.js";
 import { AVATAR_IDS } from "../schemas/common.js";
 
 const adminSecurity = [{ AdminKey: [] }];
@@ -64,10 +65,17 @@ export const openApiDocument = {
     { name: "Invitaciones" },
     { name: "Perfil" },
     { name: "Sorteo" },
+    { name: "Sorteos públicos" },
     { name: "Administración" },
   ],
   components: {
     securitySchemes: {
+      RaffleOrganizer: {
+        type: "http",
+        scheme: "bearer",
+        description:
+          "Token privado recibido al verificar el correo del organizador. Solo sorteos manuales propios.",
+      },
       AdminKey: {
         type: "apiKey",
         in: "header",
@@ -110,6 +118,7 @@ export const openApiDocument = {
     },
   },
   paths: {
+    ...rafflePaths,
     "/admin/exchange/events/{eventId}": {
       get: {
         tags: ["Sorteo"],

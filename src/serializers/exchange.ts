@@ -10,9 +10,14 @@ export function drawEmail(draw: Draw, assignment: Draw["assignments"][number]) {
     recipientName: assignment.recipientName,
     giftSuggestions: assignment.giftSuggestions,
     eventName: draw.eventName,
-    dateLabel: formatDateLong(dateOnly(draw.eventDate)),
+    dateLabel: draw.eventDate
+      ? formatDateLong(dateOnly(draw.eventDate))
+      : "Fecha por definir",
     rules: draw.exchangeRules,
-    profileUrl: `${getEnv().FRONTEND_URL}/profile/${assignment.giverId}`,
+    profileUrl:
+      draw.eventId && assignment.giverId
+        ? `${getEnv().FRONTEND_URL}/profile/${assignment.giverId}`
+        : null,
   });
 }
 export function view(draw: Draw, stale = false) {
@@ -21,8 +26,14 @@ export function view(draw: Draw, stale = false) {
   return {
     id: draw.id,
     event_id: draw.eventId,
+    mode: draw.eventId ? "event" : "manual",
+    event_date: draw.eventDate ? dateOnly(draw.eventDate) : null,
+    rules: draw.exchangeRules,
+    manual_participants: draw.eventId ? null : draw.manualParticipants,
     event_name: draw.eventName,
-    date_label: formatDateLong(dateOnly(draw.eventDate)),
+    date_label: draw.eventDate
+      ? formatDateLong(dateOnly(draw.eventDate))
+      : "Fecha por definir",
     revision: draw.revision,
     sorted_by: draw.sortedBy,
     updated_at: draw.updatedAt.toISOString(),

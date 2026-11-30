@@ -1,5 +1,6 @@
+import { rafflesRouter } from "./routes/raffles.routes.js";
 import { optionalAdmin } from "./middleware/auth.js";
-import {profileRouter} from "./routes/profile.routes.js";
+import { profileRouter } from "./routes/profile.routes.js";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
@@ -31,7 +32,7 @@ export function createApp(): express.Express {
         callback(forbidden(`Origen no permitido por CORS: ${origin}`));
       },
       methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-      allowedHeaders: ["Content-Type", "X-Admin-Key"],
+      allowedHeaders: ["Content-Type", "X-Admin-Key", "Authorization"],
       maxAge: 86_400,
     }),
   );
@@ -59,7 +60,8 @@ export function createApp(): express.Express {
 
   app.use("/api/v1", optionalAdmin);
   app.use("/api/v1", publicRouter);
-  app.use("/api/v1/profile",profileRouter);
+  app.use("/api/v1/raffles", rafflesRouter);
+  app.use("/api/v1/profile", profileRouter);
   app.use("/api/v1/invitations", invitationRouter);
   app.use("/api/v1/admin", adminRouter);
 
