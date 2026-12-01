@@ -157,7 +157,7 @@ export const openApiDocument = {
         security: adminSecurity,
         summary: "Revisión final privada (solo superusuario)",
         description:
-          "Devuelve revision, sorted_by, updated_at, locked_at, mail_started_at, stale, mail_configured, state (draft/confirmed/sending/completed), counts por estado y assignments con giver_name/email, recipient_name, gift_suggestions, gift_html escapado, status, attempts, sent_at, last_error sanitizado y preview {subject,text,html}. Sin efectos ni envíos.",
+          "Devuelve revision, sorted_by, updated_at, locked_at, mail_started_at, stale, can_refresh, refresh_issues, mail_configured, state (draft/confirmed/sending/completed), counts por estado y assignments con giver_name/email, recipient_name, gift_suggestions, gift_html escapado, status, attempts, sent_at, last_error sanitizado y preview {subject,text,html}. Sin efectos ni envíos.",
         parameters: [idParam],
         responses: {
           "200": okJson("Sorteo y asignaciones"),

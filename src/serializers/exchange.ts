@@ -29,7 +29,14 @@ export function drawEmail(draw: Draw, assignment: Draw["assignments"][number]) {
         : null,
   });
 }
-export function view(draw: Draw, stale = false) {
+export function view(
+  draw: Draw,
+  changes = {
+    stale: false,
+    can_refresh: false,
+    refresh_issues: [] as string[],
+  },
+) {
   const counts = { pending: 0, sending: 0, sent: 0, failed: 0, uncertain: 0 };
   for (const a of draw.assignments) counts[a.status as keyof typeof counts]++;
   return {
@@ -48,7 +55,7 @@ export function view(draw: Draw, stale = false) {
     updated_at: draw.updatedAt.toISOString(),
     locked_at: draw.lockedAt?.toISOString() ?? null,
     mail_started_at: draw.mailStartedAt?.toISOString() ?? null,
-    stale,
+    ...changes,
     mail_configured: exchangeMailConfigured(),
     state: !draw.lockedAt
       ? "draft"

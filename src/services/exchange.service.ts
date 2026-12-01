@@ -137,6 +137,34 @@ async function findDraw(
   assertDrawAccess(draw, actor);
   return draw;
 }
+function draftChanges(
+  draw: Awaited<ReturnType<typeof findDraw>>,
+  data: RaffleSource,
+) {
+  const stale = !draw.lockedAt && draw.snapshotHash !== data.hash;
+  if (!stale)
+    return { stale: false, can_refresh: false, refresh_issues: [] as string[] };
+  const ids = new Set(data.participants.map((p) => p.id));
+  const givers = draw.assignments.map((a) => a.giverRef ?? a.giverId);
+  const recipients = draw.assignments.map(
+    (a) => a.recipientRef ?? a.recipientId,
+  );
+  const sameParticipants =
+    draw.assignments.length === ids.size &&
+    new Set(givers).size === ids.size &&
+    new Set(recipients).size === ids.size &&
+    [...givers, ...recipients].every((id) => id !== null && ids.has(id));
+  const issues = sameParticipants
+    ? data.issues
+    : [
+        "La lista de participantes cambió. Hay que volver a sortear para incluir a todos.",
+      ];
+  return {
+    stale: true,
+    can_refresh: issues.length === 0,
+    refresh_issues: issues,
+  };
+}
 export async function exchangeOverview(eventId: string) {
   const db = getPrisma();
   const data = await source(db, eventId);
@@ -157,9 +185,7 @@ export async function exchangeOverview(eventId: string) {
     issues: data.issues,
     can_sort: data.issues.length === 0 && !draw?.lockedAt,
     mail_configured: exchangeMailConfigured(),
-    draw: draw
-      ? view(draw, !draw.lockedAt && draw.snapshotHash !== data.hash)
-      : null,
+    draw: draw ? view(draw, draftChanges(draw, data)) : null,
   };
 }
 export async function generateExchange(
@@ -226,10 +252,64 @@ export async function getExchange(
 ) {
   const db = getPrisma();
   const draw = await findDraw(db, id, actor);
-  const stale = draw.lockedAt
-    ? false
-    : (await drawSource(db, draw)).hash !== draw.snapshotHash;
-  return view(draw, stale);
+  const changes = draw.lockedAt
+    ? undefined
+    : draftChanges(draw, await drawSource(db, draw));
+  return view(draw, changes);
+}
+export async function refreshExchange(
+  id: string,
+  revision: number,
+  actor: RaffleActor,
+) {
+  await getPrisma().$transaction(async (tx) => {
+    const initial = await findDraw(tx, id, actor);
+    if (initial.eventId) await lockEvent(tx, initial.eventId);
+    await tx.$queryRawUnsafe(
+      "SELECT id FROM exchange_draws WHERE id=$1::uuid FOR UPDATE",
+      id,
+    );
+    const draw = await findDraw(tx, id, actor);
+    if (draw.revision !== revision)
+      throw conflict("El sorteo cambió. Revisa la versión actual.");
+    if (draw.lockedAt)
+      throw conflict(
+        "El resultado ya está confirmado y no se puede actualizar.",
+      );
+    const data = await drawSource(tx, draw);
+    const changes = draftChanges(draw, data);
+    if (!changes.stale) return;
+    if (!changes.can_refresh) throw conflict(changes.refresh_issues.join(" "));
+    const participants = new Map(data.participants.map((p) => [p.id, p]));
+    for (const assignment of draw.assignments) {
+      const giver = participants.get(
+        (assignment.giverRef ?? assignment.giverId)!,
+      )!;
+      const recipient = participants.get(
+        (assignment.recipientRef ?? assignment.recipientId)!,
+      )!;
+      await tx.exchangeAssignment.update({
+        where: { id: assignment.id },
+        data: {
+          giverName: giver.name,
+          giverEmail: giver.email,
+          recipientName: recipient.name,
+          giftSuggestions: recipient.gifts,
+        },
+      });
+    }
+    await tx.exchangeDraw.update({
+      where: { id },
+      data: {
+        snapshotHash: data.hash,
+        eventName: data.event.name,
+        eventDate: data.event.eventDate,
+        exchangeRules: data.event.exchangeRules,
+        revision: { increment: 1 },
+      },
+    });
+  }, transactionOptions);
+  return getExchange(id, actor);
 }
 export async function confirmExchange(
   id: string,
@@ -250,9 +330,12 @@ export async function confirmExchange(
     if (draw.lockedAt) return;
     const data = await drawSource(tx, draw);
     ensureReady(data);
-    if (data.hash !== draw.snapshotHash)
+    const changes = draftChanges(draw, data);
+    if (changes.stale)
       throw conflict(
-        "Los datos o participantes cambiaron. Vuelve a sortear y revisar antes de confirmar.",
+        changes.can_refresh
+          ? "Los datos cambiaron. Actualiza los datos sin cambiar los emparejamientos y vuelve a revisar antes de confirmar."
+          : changes.refresh_issues.join(" "),
       );
     await tx.exchangeDraw.update({
       where: { id },

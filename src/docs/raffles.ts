@@ -227,7 +227,7 @@ export const rafflePaths = {
   "/raffles/draws/{id}": {
     get: operation(
       "Revisión privada de un sorteo",
-      "Solo propietario de un manual o superusuario; organizadores no acceden a eventos ni a sorteos ajenos (404). Vista con conteos, preview escapado, manual_participants, locked_at (confirmación), mail_started_at (inicio separado del correo) y state draft/confirmed/sending/completed. Los manuales no incluyen enlaces a perfil ni claves del organizador en el correo.",
+      "Solo propietario de un manual o superusuario; organizadores no acceden a eventos ni a sorteos ajenos (404). Vista con conteos, preview escapado, manual_participants, locked_at (confirmación), mail_started_at (inicio separado del correo) y state draft/confirmed/sending/completed. Si cambia el origen, stale=true; can_refresh y refresh_issues distinguen datos actualizables sin sortear de cambios en participantes o datos inválidos. Los manuales no incluyen enlaces a perfil ni claves del organizador en el correo.",
       { parameters: [id] },
     ),
     patch: operation(
@@ -251,6 +251,13 @@ export const rafflePaths = {
     post: operation(
       "Repetir sorteo sin cambiar la lista",
       "Solo antes de confirmar, revisión obligatoria. Nadie se asigna a sí mismo, todos dan y reciben una vez.",
+      { parameters: [id], requestBody: body(revision) },
+    ),
+  },
+  "/raffles/draws/{id}/refresh": {
+    post: operation(
+      "Actualizar datos del borrador conservando emparejamientos",
+      "Revisión obligatoria y acceso propietario/root. En eventos solo superusuario. Relee los datos actuales y exige la misma lista completa de participantes válidos. Actualiza nombres, correos, regalos del destinatario y datos/bases del evento; conserva IDs de asignación, giver/recipient, posición y estados. Actualización atómica, sin aleatoriedad, correo ni cuota. Incrementa revisión para volver a revisar/confirmar; si no hay cambios devuelve la misma revisión. 409 si cambió la lista, hay datos inválidos, revisión obsoleta o resultado ya confirmado. Manual sin cambios: no-op. No modifica invitados ni asistencias.",
       { parameters: [id], requestBody: body(revision) },
     ),
   },

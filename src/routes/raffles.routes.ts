@@ -37,6 +37,7 @@ import {
   listManualDraws,
   getExchange,
   rerollExchange,
+  refreshExchange,
   startExchange,
   confirmExchange,
   exchangeShareCard,
@@ -180,6 +181,19 @@ rafflesRouter.post(
   async (req, res) => {
     res.json(
       await rerollExchange(
+        uuidSchema.parse(req.params.id),
+        req.body.revision,
+        await raffleActor(req, res),
+      ),
+    );
+  },
+);
+rafflesRouter.post(
+  "/draws/:id/refresh",
+  validateBody(revisionSchema),
+  async (req, res) => {
+    res.json(
+      await refreshExchange(
         uuidSchema.parse(req.params.id),
         req.body.revision,
         await raffleActor(req, res),
