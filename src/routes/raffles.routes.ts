@@ -1,3 +1,7 @@
+import {
+  deliveryHistory,
+  resendResult,
+} from "../services/exchange-delivery.service.js";
 import { Router } from "express";
 import { getPrisma } from "../db/prisma.js";
 import { identity, requireSuper } from "../middleware/auth.js";
@@ -14,6 +18,7 @@ import {
   importParticipantsSchema,
   testMailSchema,
   publicMailActionSchema,
+  resendMailSchema,
 } from "../schemas/raffles.js";
 import {
   raffleActor,
@@ -255,6 +260,30 @@ rafflesRouter.post(
         req.body.action,
         await raffleActor(req, res),
         req.body.request_id,
+      ),
+    );
+  },
+);
+
+rafflesRouter.get("/draws/:id/mail/:assignmentId/history", async (req, res) => {
+  res.json(
+    await deliveryHistory(
+      uuidSchema.parse(req.params.id),
+      uuidSchema.parse(req.params.assignmentId),
+      await raffleActor(req, res),
+    ),
+  );
+});
+rafflesRouter.post(
+  "/draws/:id/mail/:assignmentId/resend",
+  validateBody(resendMailSchema),
+  async (req, res) => {
+    res.json(
+      await resendResult(
+        uuidSchema.parse(req.params.id),
+        uuidSchema.parse(req.params.assignmentId),
+        req.body,
+        await raffleActor(req, res),
       ),
     );
   },

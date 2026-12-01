@@ -4,7 +4,10 @@ import { exchangeEmail, giftLinksHtml } from "../lib/exchange-email.js";
 import { exchangeMailConfigured } from "../services/exchange-mailer.js";
 import { getEnv } from "../config/env.js";
 type Draw = Prisma.ExchangeDrawGetPayload<{ include: { assignments: true } }>;
-export function drawEmail(draw: Draw, assignment: Draw["assignments"][number]) {
+export function drawEmail(
+  draw: Prisma.ExchangeDrawGetPayload<{}>,
+  assignment: Draw["assignments"][number],
+) {
   const rules = draw.eventId
     ? draw.exchangeRules
         ?.replaceAll(
@@ -69,6 +72,7 @@ export function view(
       id: a.id,
       giver_name: a.giverName,
       giver_email: a.giverEmail,
+      delivery_email: a.deliveryEmail ?? a.giverEmail,
       recipient_name: a.recipientName,
       gift_suggestions: a.giftSuggestions,
       gift_html: giftLinksHtml(a.giftSuggestions),

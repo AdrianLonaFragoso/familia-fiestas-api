@@ -321,6 +321,8 @@ model ExchangeAssignment {
   recipientRef String? @map("recipient_ref") @db.Uuid
   giverName String @map("giver_name") @db.VarChar(120)
   giverEmail String @map("giver_email") @db.VarChar(160)
+  deliveryEmail String? @map("delivery_email") @db.VarChar(160)
+  deliveries ExchangeMailDelivery[]
   recipientName String @map("recipient_name") @db.VarChar(120)
   giftSuggestions String @map("gift_suggestions") @db.VarChar(500)
   position Int
@@ -376,6 +378,7 @@ model RaffleRateBucket {
 }
 model RaffleMailOperation {
  id String @id @default(uuid()) @db.Uuid
+ delivery ExchangeMailDelivery?
  requestId String @unique @map("request_id") @db.Uuid
  organizerId String? @map("organizer_id") @db.Uuid
  organizer RaffleOrganizer? @relation(fields:[organizerId], references:[id], onDelete:Restrict)
@@ -387,4 +390,25 @@ model RaffleMailOperation {
  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
  @@map("raffle_mail_operations")
+}
+
+model ExchangeMailDelivery {
+ id String @id @default(uuid()) @db.Uuid
+ assignmentId String @map("assignment_id") @db.Uuid
+ assignment ExchangeAssignment @relation(fields:[assignmentId],references:[id],onDelete:Cascade)
+ operationId String? @unique @map("operation_id") @db.Uuid
+ operation RaffleMailOperation? @relation(fields:[operationId],references:[id],onDelete:Restrict)
+ attempt Int
+ kind String @db.VarChar(20)
+ email String @db.VarChar(160)
+ status String @default("sending") @db.VarChar(20)
+ requestedBy String @map("requested_by") @db.VarChar(120)
+ profileUpdated Boolean @default(false) @map("profile_updated")
+ previousChecked Boolean @default(false) @map("previous_checked")
+ messageId String @map("message_id") @db.VarChar(255)
+ lastError String? @map("last_error") @db.VarChar(500)
+ createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+ completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
+ @@unique([assignmentId,attempt])
+ @@map("exchange_mail_deliveries")
 }

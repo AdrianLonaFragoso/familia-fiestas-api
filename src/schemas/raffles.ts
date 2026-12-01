@@ -85,3 +85,13 @@ export const publicMailActionSchema = z
   .strict();
 export type ManualDrawInput = z.infer<typeof manualDrawSchema>;
 export type TestMailInput = z.infer<typeof testMailSchema>;
+
+export const resendMailSchema = z
+  .object({
+    request_id: uuidSchema,
+    email,
+    update_profile: z.boolean().default(false),
+    checked_previous_delivery: z.boolean().default(false),
+  })
+  .strict();
+export type ResendMailInput = z.infer<typeof resendMailSchema>;

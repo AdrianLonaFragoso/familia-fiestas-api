@@ -11,12 +11,13 @@ import {
 import { dateOnly } from "../lib/dates.js";
 import { giftLinksHtml } from "../lib/exchange-email.js";
 import { serializeExchangeCard } from "../serializers/exchange-card.js";
-import { drawEmail, view } from "../serializers/exchange.js";
+import { view } from "../serializers/exchange.js";
+import { exchangeMailConfigured } from "./exchange-mailer.js";
 import {
-  exchangeMailConfigured,
-  mailFailure,
-  sendExchangeMail,
-} from "./exchange-mailer.js";
+  claimDelivery,
+  deliverResult,
+  expireDelivery,
+} from "./exchange-delivery.service.js";
 
 import {
   assertDrawAccess,
@@ -394,59 +395,21 @@ export async function sendNextExchange(
       throw conflict("Pulsa Enviar correos para iniciar el lote confirmado.");
     const active = draw.assignments.find((a) => a.status === "sending");
     if (active) {
-      if (
-        active.attemptedAt &&
-        Date.now() - active.attemptedAt.getTime() > 180000
-      )
-        await tx.exchangeAssignment.update({
-          where: { id: active.id },
-          data: {
-            status: "uncertain",
-            lastError:
-              "El envío quedó interrumpido. Comprueba Enviados en Gmail antes de repetirlo.",
-          },
-        });
+      await expireDelivery(tx, active);
       return null;
     }
     const next = draw.assignments.find((a) => a.status === "pending");
     if (!next) return null;
-    const assignment = await tx.exchangeAssignment.update({
-      where: { id: next.id },
-      data: {
-        status: "sending",
-        attempts: { increment: 1 },
-        attemptedAt: new Date(),
-        lastError: null,
-      },
-    });
-    return { draw, assignment };
+    const result = await claimDelivery(
+      tx,
+      next,
+      actor,
+      next.attempts ? "retry" : "initial",
+    );
+    return { draw, ...result };
   }, transactionOptions);
-  if (claimed) {
-    const { draw, assignment } = claimed;
-    const messageId = `<eventos-love.${assignment.id}@gmail.com>`;
-    try {
-      await sendExchangeMail({
-        to: assignment.giverEmail,
-        ...drawEmail(draw, assignment),
-        messageId,
-      });
-      await getPrisma().exchangeAssignment.update({
-        where: { id: assignment.id },
-        data: {
-          status: "sent",
-          sentAt: new Date(),
-          messageId,
-          lastError: null,
-        },
-      });
-    } catch (error) {
-      const failure = mailFailure(error);
-      await getPrisma().exchangeAssignment.updateMany({
-        where: { id: assignment.id, status: "sending" },
-        data: { status: failure.status, lastError: failure.message, messageId },
-      });
-    }
-  }
+  if (claimed)
+    await deliverResult(claimed.draw, claimed.assignment, claimed.delivery);
   return getExchange(id, actor);
 }
 export async function retryExchangeMail(
@@ -495,6 +458,29 @@ export async function retryExchangeMail(
         "retry",
         operationPayload,
       );
+    if (action === "mark-sent") {
+      const delivery = await tx.exchangeMailDelivery.findUnique({
+        where: {
+          assignmentId_attempt: { assignmentId, attempt: assignment.attempts },
+        },
+      });
+      if (delivery) {
+        await tx.exchangeMailDelivery.update({
+          where: { id: delivery.id },
+          data: {
+            status: "sent",
+            completedAt: new Date(),
+            lastError: null,
+            previousChecked: true,
+          },
+        });
+        if (delivery.operationId)
+          await tx.raffleMailOperation.update({
+            where: { id: delivery.operationId },
+            data: { status: "sent", completedAt: new Date(), lastError: null },
+          });
+      }
+    }
     await tx.exchangeAssignment.update({
       where: { id: assignmentId },
       data:

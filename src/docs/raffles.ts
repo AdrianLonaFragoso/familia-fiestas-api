@@ -307,6 +307,33 @@ export const rafflePaths = {
       },
     ),
   },
+  "/raffles/draws/{id}/mail/{assignmentId}/history": {
+    get: operation(
+      "Historial privado de intentos de correo",
+      "Solo propietario manual o superusuario y resultado confirmado. Devuelve giver_name, delivery_email, profile_email (solo evento/root), can_update_profile, can_resend, needs_verification, status y entries. Cada entrada incluye id, attempt, kind/kind_label, email, status/status_label, created_at/created_at_label en Ciudad de México, completed_at, last_error sanitizado, profile_updated y previous_checked. Reclamos sending mayores de tres minutos pasan a uncertain sin enviar. No expone claves ni asignaciones ajenas. Del sistema anterior solo se importa el último estado conocido por asignación, marcado legacy.",
+      { parameters: [id, { ...id, name: "assignmentId" }] },
+    ),
+  },
+  "/raffles/draws/{id}/mail/{assignmentId}/resend": {
+    post: operation(
+      "Reenviar la misma asignación a un correo corregido",
+      "Solo después de un primer intento, resultado confirmado, propietario manual o superusuario. Cuerpo estricto con request_id UUID único, email válido, update_profile=false y checked_previous_delivery=false por defecto. Conserva asignación, regalos y correo original de la instantánea; delivery_email separado se usa en futuros intentos. Cada intento tiene Message-ID nuevo e historial. Misma request_id/carga retorna el intento anterior sin volver a enviar ni cobrar; carga distinta 409. Envío en curso 409. Un incierto requiere superusuario y comprobación explícita en Gmail; público no puede repetirlo. Actualizar perfil es opcional solo evento/root y rechaza correo de otro invitado antes de enviar/cobrar. Público: cada reenvío nuevo consume una de tres operaciones diarias; root exento. Devuelve la entrada del historial; sent significa aceptado por Gmail. Sin tareas automáticas.",
+      {
+        parameters: [id, { ...id, name: "assignmentId" }],
+        requestBody: body({
+          type: "object",
+          additionalProperties: false,
+          required: ["request_id", "email"],
+          properties: {
+            request_id: { type: "string", format: "uuid" },
+            email: { type: "string", format: "email", maxLength: 160 },
+            update_profile: { type: "boolean", default: false },
+            checked_previous_delivery: { type: "boolean", default: false },
+          },
+        }),
+      },
+    ),
+  },
   "/raffles/mail-tests/preview": {
     post: operation(
       "Simular plantilla de correo sin enviar",
