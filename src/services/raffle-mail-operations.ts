@@ -21,8 +21,9 @@ export async function findRaffleOperation(
   kind: string,
   payload: Prisma.InputJsonValue,
 ) {
+  // Prisma no puede deserializar void; el cast conserva el bloqueo transaccional.
   await db.$queryRawUnsafe(
-    "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+    "SELECT pg_advisory_xact_lock(hashtextextended($1,0))::text",
     requestId,
   );
   const row = await db.raffleMailOperation.findUnique({ where: { requestId } });
