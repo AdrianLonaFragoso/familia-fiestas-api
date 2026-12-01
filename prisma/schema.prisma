@@ -301,6 +301,7 @@ model ExchangeDraw {
   sortedBy String @map("sorted_by") @db.VarChar(120)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  mailStartedAt DateTime? @map("mail_started_at") @db.Timestamptz(6)
   lockedAt DateTime? @map("locked_at") @db.Timestamptz(6)
   event Event? @relation(fields:[eventId], references:[id], onDelete:Cascade)
   organizerId String? @map("organizer_id") @db.Uuid

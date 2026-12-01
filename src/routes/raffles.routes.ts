@@ -38,6 +38,8 @@ import {
   getExchange,
   rerollExchange,
   startExchange,
+  confirmExchange,
+  exchangeShareCard,
   sendNextExchange,
   retryExchangeMail,
 } from "../services/exchange.service.js";
@@ -185,6 +187,28 @@ rafflesRouter.post(
     );
   },
 );
+rafflesRouter.post(
+  "/draws/:id/confirm",
+  validateBody(revisionSchema),
+  async (req, res) => {
+    res.json(
+      await confirmExchange(
+        uuidSchema.parse(req.params.id),
+        req.body.revision,
+        await raffleActor(req, res),
+      ),
+    );
+  },
+);
+rafflesRouter.get("/draws/:id/cards/:assignmentId", async (req, res) => {
+  res.json(
+    await exchangeShareCard(
+      uuidSchema.parse(req.params.id),
+      uuidSchema.parse(req.params.assignmentId),
+      await raffleActor(req, res),
+    ),
+  );
+});
 rafflesRouter.post(
   "/draws/:id/start",
   validateBody(revisionSchema),

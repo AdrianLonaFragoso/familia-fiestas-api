@@ -87,7 +87,7 @@ export const rafflePaths = {
   "/raffles/config": {
     get: operation(
       "Configuración y cuota de esta conexión",
-      "Sin autenticación. Máximo 50 participantes manuales. Público: daily_limit=3, remaining y reset_label; superusuario: límites null. Cambio de día a medianoche America/Mexico_City. Una publicación completa o una prueba cuenta como una operación; repetir la petición o continuar el lote no añade consumo. Sin IP en respuesta.",
+      "Sin autenticación. Máximo 50 participantes manuales. Público: daily_limit=3, remaining y reset_label; superusuario: límites null. Cambio de día a medianoche America/Mexico_City. Iniciar el envío completo o enviar una prueba cuenta como una operación; confirmar y generar tarjetas no consume cuota; repetir la petición o continuar el lote no añade consumo. Sin IP en respuesta.",
       { security: [] },
     ),
   },
@@ -213,7 +213,7 @@ export const rafflePaths = {
     ),
     post: operation(
       "Crear y sortear un intercambio sin evento",
-      "Requiere correo verificado o superusuario. 2–50 nombres y correos válidos únicos; regalos opcionales. Guarda participantes independientes, sin crear Guest/EventGuest ni perfiles. Devuelve mode=manual, event_id=null, manual_participants y revisión; no consume envíos hasta publicar.",
+      "Requiere correo verificado o superusuario. 2–50 nombres y correos válidos únicos; regalos opcionales. Guarda participantes independientes, sin crear Guest/EventGuest ni perfiles. Devuelve mode=manual, event_id=null, manual_participants y revisión; name es el título obligatorio del intercambio; no consume envíos hasta iniciar el correo.",
       {
         requestBody: body(manual),
         responses: {
@@ -227,12 +227,12 @@ export const rafflePaths = {
   "/raffles/draws/{id}": {
     get: operation(
       "Revisión privada de un sorteo",
-      "Solo propietario de un manual o superusuario; organizadores no acceden a eventos ni a sorteos ajenos (404). Vista con conteos, preview escapado, estado y manual_participants. Los manuales no incluyen enlaces a perfil ni claves del organizador en el correo.",
+      "Solo propietario de un manual o superusuario; organizadores no acceden a eventos ni a sorteos ajenos (404). Vista con conteos, preview escapado, manual_participants, locked_at (confirmación), mail_started_at (inicio separado del correo) y state draft/confirmed/sending/completed. Los manuales no incluyen enlaces a perfil ni claves del organizador en el correo.",
       { parameters: [id] },
     ),
     patch: operation(
       "Editar lista y reemplazar borrador",
-      "Solo manual propio aún sin publicar. Cuerpo {revision,data}; guarda y vuelve a sortear, incrementa revisión. No envía correos ni consume cuota.",
+      "Solo manual propio aún sin confirmar. Cuerpo {revision,data}; guarda y vuelve a sortear, incrementa revisión. No envía correos ni consume cuota.",
       {
         parameters: [id],
         requestBody: body({
@@ -250,21 +250,35 @@ export const rafflePaths = {
   "/raffles/draws/{id}/reroll": {
     post: operation(
       "Repetir sorteo sin cambiar la lista",
-      "Solo antes de publicar, revisión obligatoria. Nadie se asigna a sí mismo, todos dan y reciben una vez.",
+      "Solo antes de confirmar, revisión obligatoria. Nadie se asigna a sí mismo, todos dan y reciben una vez.",
       { parameters: [id], requestBody: body(revision) },
+    ),
+  },
+  "/raffles/draws/{id}/confirm": {
+    post: operation(
+      "Confirmar y bloquear el resultado sin enviar",
+      "Solo propietario manual o superusuario. Revalida revisión, participantes y huella; fija locked_at, publica la asignación propia en perfiles de eventos y bloquea cambios de participantes. Idempotente para la revisión confirmada. No requiere SMTP ni consume cuota. state=confirmed y mail_started_at=null hasta iniciar correos. Permite usar únicamente tarjetas de WhatsApp.",
+      { parameters: [id], requestBody: body(revision) },
+    ),
+  },
+  "/raffles/draws/{id}/cards/{assignmentId}": {
+    get: operation(
+      "Datos privados de una tarjeta y mensaje para WhatsApp",
+      "Solo propietario manual o superusuario, resultado confirmado y asignación perteneciente al sorteo. Devuelve draw_id, assignment_id, revision, mode, event_slug, title, date_label, giver_name, recipient_name, gift_suggestions, message y filename PNG. Nombres y regalos provienen de la instantánea confirmada. No incluye correos, claves ni enlaces de acceso. El mensaje conserva URLs y normaliza www a HTTPS. El navegador genera la imagen localmente: logo/colores del evento o solo título sin logo en manuales; copiar imagen, descargar PNG y copiar mensaje no envían correo ni consumen cuota.",
+      { parameters: [id, { ...id, name: "assignmentId" }] },
     ),
   },
   "/raffles/draws/{id}/start": {
     post: operation(
-      "Confirmar revisión, reservar una operación y bloquear",
-      "Primera publicación pública consume una de tres operaciones por IP/día de forma atómica, en PostgreSQL; no depende de memoria ni cookies. Publicar es idempotente y continuar el lote no vuelve a consumir. Superusuario exento. Revalida datos y revisión. Congela antes del primer SMTP; no envía este endpoint por sí solo.",
+      "Iniciar el lote de correos del resultado confirmado",
+      "Requiere SMTP y revisión vigente. Fija mail_started_at y reserva una de tres operaciones por IP/día de forma atómica en PostgreSQL; superusuario exento. Continuar el lote no consume otra operación. La interfaz confirma por separado; por compatibilidad, clientes anteriores que llaman start en un borrador lo confirman primero. No envía SMTP por sí solo.",
       { parameters: [id], requestBody: body(revision) },
     ),
   },
   "/raffles/draws/{id}/send-next": {
     post: operation(
       "Enviar siguiente pendiente del lote confirmado",
-      "Propietario manual o superusuario. Una petición por correo y avance persistido, sin tareas automáticas. No repite sent ni uncertain; continuación sin cuota adicional. Los resultados por evento se publican en su perfil; los manuales se reciben por correo.",
+      "Propietario manual o superusuario. Requiere iniciar el lote con start (409 si solo está confirmado). Una petición por correo y avance persistido, sin tareas automáticas. No repite sent ni uncertain; continuación sin cuota adicional. Los resultados por evento se publican en su perfil; los manuales pueden compartirse por correo o tarjetas privadas.",
       { parameters: [id] },
     ),
   },

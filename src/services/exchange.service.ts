@@ -10,6 +10,7 @@ import {
 } from "../lib/event-rules.js";
 import { dateOnly } from "../lib/dates.js";
 import { giftLinksHtml } from "../lib/exchange-email.js";
+import { serializeExchangeCard } from "../serializers/exchange-card.js";
 import { drawEmail, view } from "../serializers/exchange.js";
 import {
   exchangeMailConfigured,
@@ -230,15 +231,11 @@ export async function getExchange(
     : (await drawSource(db, draw)).hash !== draw.snapshotHash;
   return view(draw, stale);
 }
-export async function startExchange(
+export async function confirmExchange(
   id: string,
   revision: number,
   actor: RaffleActor = rootRaffleActor,
 ) {
-  if (!exchangeMailConfigured())
-    throw unprocessable(
-      "Falta configurar el correo del backend antes de enviar.",
-    );
   await getPrisma().$transaction(async (tx) => {
     const initial = await findDraw(tx, id, actor);
     if (initial.eventId) await lockEvent(tx, initial.eventId);
@@ -255,13 +252,45 @@ export async function startExchange(
     ensureReady(data);
     if (data.hash !== draw.snapshotHash)
       throw conflict(
-        "Los datos o participantes cambiaron. Vuelve a sortear y revisar antes de enviar.",
+        "Los datos o participantes cambiaron. Vuelve a sortear y revisar antes de confirmar.",
       );
+    await tx.exchangeDraw.update({
+      where: { id },
+      data: { lockedAt: new Date() },
+    });
+  }, transactionOptions);
+  return getExchange(id, actor);
+}
+export async function startExchange(
+  id: string,
+  revision: number,
+  actor: RaffleActor = rootRaffleActor,
+) {
+  if (!exchangeMailConfigured())
+    throw unprocessable(
+      "Falta configurar el correo del backend antes de enviar.",
+    );
+  // Los clientes anteriores ya confirmaban explícitamente al pulsar Enviar.
+  const initial = await findDraw(getPrisma(), id, actor);
+  if (!initial.lockedAt) await confirmExchange(id, revision, actor);
+  await getPrisma().$transaction(async (tx) => {
+    await tx.$queryRawUnsafe(
+      "SELECT id FROM exchange_draws WHERE id=$1::uuid FOR UPDATE",
+      id,
+    );
+    const draw = await findDraw(tx, id, actor);
+    if (draw.revision !== revision)
+      throw conflict("El sorteo cambió. Revisa la versión actual.");
+    if (!draw.lockedAt)
+      throw conflict(
+        "Confirma el resultado antes de iniciar el envío de correos.",
+      );
+    if (draw.mailStartedAt) return;
     await chargeRaffleSend(tx, actor);
     await tx.exchangeDraw.update({
       where: { id },
       data: {
-        lockedAt: new Date(),
+        mailStartedAt: new Date(),
         ...(actor.kind === "organizer" ? { quotaChargedAt: new Date() } : {}),
       },
     });
@@ -278,6 +307,8 @@ export async function sendNextExchange(
     const draw = await findDraw(tx, id, actor);
     if (!draw.lockedAt)
       throw conflict("Revisa y confirma el sorteo antes de enviar.");
+    if (!draw.mailStartedAt)
+      throw conflict("Pulsa Enviar correos para iniciar el lote confirmado.");
     const active = draw.assignments.find((a) => a.status === "sending");
     if (active) {
       if (
@@ -565,4 +596,26 @@ export async function listManualDraws(actor: RaffleActor) {
     updated_at: d.updatedAt.toISOString(),
     participants: d._count.assignments,
   }));
+}
+
+export async function exchangeShareCard(
+  id: string,
+  assignmentId: string,
+  actor: RaffleActor,
+) {
+  const db = getPrisma(),
+    draw = await findDraw(db, id, actor);
+  if (!draw.lockedAt)
+    throw conflict(
+      "Confirma el resultado antes de generar tarjetas o copiar mensajes.",
+    );
+  const assignment = draw.assignments.find((a) => a.id === assignmentId);
+  if (!assignment) throw notFound("Asignación no encontrada.");
+  const event = draw.eventId
+    ? await db.event.findUnique({
+        where: { id: draw.eventId },
+        select: { slug: true },
+      })
+    : null;
+  return serializeExchangeCard(draw, assignment, event?.slug ?? null);
 }

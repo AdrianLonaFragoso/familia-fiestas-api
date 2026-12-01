@@ -157,7 +157,7 @@ export const openApiDocument = {
         security: adminSecurity,
         summary: "Revisión final privada (solo superusuario)",
         description:
-          "Devuelve revision, sorted_by, updated_at, locked_at, stale, mail_configured, state (draft/sending/completed), counts por estado y assignments con giver_name/email, recipient_name, gift_suggestions, gift_html escapado, status, attempts, sent_at, last_error sanitizado y preview {subject,text,html}. Sin efectos ni envíos.",
+          "Devuelve revision, sorted_by, updated_at, locked_at, mail_started_at, stale, mail_configured, state (draft/confirmed/sending/completed), counts por estado y assignments con giver_name/email, recipient_name, gift_suggestions, gift_html escapado, status, attempts, sent_at, last_error sanitizado y preview {subject,text,html}. Sin efectos ni envíos.",
         parameters: [idParam],
         responses: {
           "200": okJson("Sorteo y asignaciones"),
@@ -173,7 +173,7 @@ export const openApiDocument = {
         summary:
           "Confirmar publicación y bloquear participantes (solo superusuario)",
         description:
-          "Confirma la revisión y compara la huella actual. Requiere Gmail configurado y todos los datos válidos; 409 si el borrador está obsoleto. Publica los resultados privados en perfiles y bloquea sorteo/participantes antes del primer envío. Idempotente para la misma revisión ya publicada. Este endpoint no envía correo por sí solo.",
+          "Alias compatible: confirma la revisión si aún es borrador e inicia el lote (mail_started_at). Requiere Gmail configurado y datos válidos; 409 si el borrador está obsoleto. Publica resultados privados en perfiles y bloquea participantes. Idempotente para la misma revisión. No envía SMTP por sí solo. La interfaz actual separa confirmación sin correo e inicio del lote mediante /raffles/draws/{id}/confirm y /start.",
         parameters: [idParam],
         requestBody: revisionBody,
         responses: {
@@ -190,7 +190,7 @@ export const openApiDocument = {
         security: adminSecurity,
         summary: "Enviar el siguiente correo pendiente (solo superusuario)",
         description:
-          "Solo sorteos publicados. Reclama atómicamente un pendiente y espera SMTP dentro de la petición. La interfaz repite esta orden tras Enviar todos o Continuar; no hay tareas automáticas ni trabajo después de responder. Estados pending/sending/sent/failed/uncertain. Interrupciones de más de 3 minutos pasan a uncertain y requieren revisión manual; no se reenvían al continuar. Sent significa aceptado por Gmail, no entrega en bandeja. Sin pendientes no hace nada; devuelve sorteo actualizado.",
+          "Solo sorteos confirmados con mail_started_at; 409 si no se inició el lote. Reclama atómicamente un pendiente y espera SMTP dentro de la petición. La interfaz repite esta orden tras Enviar todos o Continuar; no hay tareas automáticas ni trabajo después de responder. Estados pending/sending/sent/failed/uncertain. Interrupciones de más de 3 minutos pasan a uncertain y requieren revisión manual; no se reenvían al continuar. Sent significa aceptado por Gmail, no entrega en bandeja. Sin pendientes no hace nada; devuelve sorteo actualizado.",
         parameters: [idParam],
         responses: {
           "200": okJson("Estado del lote"),

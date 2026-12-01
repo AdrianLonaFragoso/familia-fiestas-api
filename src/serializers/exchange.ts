@@ -38,13 +38,16 @@ export function view(draw: Draw, stale = false) {
     sorted_by: draw.sortedBy,
     updated_at: draw.updatedAt.toISOString(),
     locked_at: draw.lockedAt?.toISOString() ?? null,
+    mail_started_at: draw.mailStartedAt?.toISOString() ?? null,
     stale,
     mail_configured: exchangeMailConfigured(),
     state: !draw.lockedAt
       ? "draft"
       : counts.sent === draw.assignments.length
         ? "completed"
-        : "sending",
+        : draw.mailStartedAt
+          ? "sending"
+          : "confirmed",
     counts,
     assignments: draw.assignments.map((a) => ({
       id: a.id,
