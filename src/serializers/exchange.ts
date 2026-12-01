@@ -5,6 +5,15 @@ import { exchangeMailConfigured } from "../services/exchange-mailer.js";
 import { getEnv } from "../config/env.js";
 type Draw = Prisma.ExchangeDrawGetPayload<{ include: { assignments: true } }>;
 export function drawEmail(draw: Draw, assignment: Draw["assignments"][number]) {
+  const rules = draw.eventId
+    ? draw.exchangeRules
+        ?.replaceAll(
+          "Adrián organizará el sorteo digital y enviará las asignaciones una vez reunidas las confirmaciones.",
+          "",
+        )
+        .replaceAll("El módulo de sorteo está en construcción.", "")
+        .trim() || null
+    : draw.exchangeRules;
   return exchangeEmail({
     giverName: assignment.giverName,
     recipientName: assignment.recipientName,
@@ -13,7 +22,7 @@ export function drawEmail(draw: Draw, assignment: Draw["assignments"][number]) {
     dateLabel: draw.eventDate
       ? formatDateLong(dateOnly(draw.eventDate))
       : "Fecha por definir",
-    rules: draw.exchangeRules,
+    rules,
     profileUrl:
       draw.eventId && assignment.giverId
         ? `${getEnv().FRONTEND_URL}/profile/${assignment.giverId}`
